@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_polyline_points/flutter_polyline_points.dart';
+import 'package:intl/intl.dart';
 import '../providers/job_provider.dart';
 import '../models/job_model.dart';
 
@@ -28,21 +29,53 @@ class _JobMapViewState extends State<JobMapView> {
   Set<Polyline> _polylines = {};
   LatLng? _currentLocation;
 
+  // ⭐ ADDED — store rejected job IDs
+  Set<String> _rejectedJobs = {};
+
   @override
   void initState() {
     super.initState();
-    _currentLocation = LatLng(widget.currentPosition.latitude, widget.currentPosition.longitude);
+    _currentLocation = LatLng(
+        widget.currentPosition.latitude, widget.currentPosition.longitude);
     _updateNextJob();
   }
 
   void _updateNextJob() {
     final jobProvider = context.read<JobProvider>();
-    if (_currentLocation != null) {
-      _nextJob = jobProvider.getNextOptimalJob(widget.technicianId, _currentLocation!);
-      _updateMarkers();
-      if (_nextJob != null) {
-        _drawRoute(_currentLocation!, _nextJob!.coordinates);
+
+    if (_currentLocation == null) return;
+
+    // Try provider's recommended next job first
+    Job? candidate =
+        jobProvider.getNextOptimalJob(widget.technicianId, _currentLocation!);
+
+    // If the provider returned a job that was rejected, ignore it
+    if (candidate != null && _rejectedJobs.contains(candidate.id)) {
+      candidate = null;
+    }
+
+    // If provider didn't return anything usable, scan all jobs and pick the first non-rejected, non-completed one
+    if (candidate == null) {
+      final jobs = jobProvider.getJobsForTechnician(widget.technicianId);
+      for (final job in jobs) {
+        if (!_rejectedJobs.contains(job.id) &&
+            job.status != JobStatus.completed) {
+          candidate = job;
+          break;
+        }
       }
+    }
+
+    _nextJob = candidate;
+
+    _updateMarkers();
+    if (_nextJob != null) {
+      _drawRoute(_currentLocation!, _nextJob!.coordinates);
+    } else {
+      // If no next job, clear any existing route
+      setState(() {
+        _polylines.clear();
+      });
     }
   }
 
@@ -50,7 +83,7 @@ class _JobMapViewState extends State<JobMapView> {
     if (job.status == JobStatus.completed) {
       return Colors.grey;
     }
-    
+
     switch (job.priority) {
       case JobPriority.high:
         return Colors.red;
@@ -68,21 +101,26 @@ class _JobMapViewState extends State<JobMapView> {
   void _updateMarkers() {
     final jobProvider = context.read<JobProvider>();
     final jobs = jobProvider.getJobsForTechnician(widget.technicianId);
-    
+
     _markers = jobs.map((job) {
       final color = _getMarkerColor(job);
       final isNext = _nextJob?.id == job.id;
-      
+
       return Marker(
         markerId: MarkerId(job.id),
         position: job.coordinates,
         icon: BitmapDescriptor.defaultMarkerWithHue(
-          color == Colors.red ? BitmapDescriptor.hueRed :
-          color == Colors.orange ? BitmapDescriptor.hueOrange :
-          color == Colors.yellow ? BitmapDescriptor.hueYellow :
-          color == Colors.lightBlue ? BitmapDescriptor.hueAzure :
-          color == Colors.green ? BitmapDescriptor.hueGreen :
-          BitmapDescriptor.hueViolet,
+          color == Colors.red
+              ? BitmapDescriptor.hueRed
+              : color == Colors.orange
+                  ? BitmapDescriptor.hueOrange
+                  : color == Colors.yellow
+                      ? BitmapDescriptor.hueYellow
+                      : color == Colors.lightBlue
+                          ? BitmapDescriptor.hueAzure
+                          : color == Colors.green
+                              ? BitmapDescriptor.hueGreen
+                              : BitmapDescriptor.hueViolet,
         ),
         onTap: () => _onMarkerTapped(job),
         infoWindow: InfoWindow(
@@ -143,6 +181,7 @@ class _JobMapViewState extends State<JobMapView> {
                   ),
                 ),
                 const SizedBox(height: 20),
+
                 Row(
                   children: [
                     Container(
@@ -164,14 +203,18 @@ class _JobMapViewState extends State<JobMapView> {
                         children: [
                           Text(
                             job.location,
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleLarge
+                                ?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
                           ),
                           const SizedBox(height: 4),
                           Chip(
                             label: Text(job.priorityString),
-                            backgroundColor: _getMarkerColor(job).withOpacity(0.2),
+                            backgroundColor:
+                                _getMarkerColor(job).withOpacity(0.2),
                             labelStyle: TextStyle(
                               color: _getMarkerColor(job),
                               fontWeight: FontWeight.bold,
@@ -182,29 +225,82 @@ class _JobMapViewState extends State<JobMapView> {
                     ),
                   ],
                 ),
+
+                const SizedBox(height: 16),
+
+                Text(
+                  'Received: ${DateFormat('yyyy-MM-dd hh:mm a').format(job.receivedAt)}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Colors.grey[600],
+                        fontStyle: FontStyle.italic,
+                      ),
+                ),
+
                 const SizedBox(height: 24),
+
                 Text(
                   'Problem Description',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+                        fontWeight: FontWeight.bold,
+                      ),
                 ),
+
                 const SizedBox(height: 8),
-                Text(
-                  job.problem,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
+                Text(job.problem, style: Theme.of(context).textTheme.bodyLarge),
                 const SizedBox(height: 24),
-                if (job.status != JobStatus.completed && _nextJob?.id == job.id) ...[
-                  Text(
-                    'This is your next optimal job',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Colors.blue,
-                      fontWeight: FontWeight.bold,
-                    ),
+
+                // ⭐ ADDED: Accept / Reject Buttons
+                if (_nextJob?.id == job.id &&
+                    job.status != JobStatus.completed) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content:
+                                      Text("Accepted job: ${job.location}")),
+                            );
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.blue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: const Text("Accept"),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () {
+                            // ⭐ Reject logic
+                            _rejectedJobs.add(job.id);
+                            Navigator.pop(context);
+                            _updateNextJob();
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text("Rejected: ${job.location}")),
+                            );
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.red,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: const Text("Reject"),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 24),
                 ],
+
+                // Existing "Complete job" logic (unchanged)
                 if (job.status != JobStatus.completed)
                   SizedBox(
                     width: double.infinity,
@@ -220,8 +316,7 @@ class _JobMapViewState extends State<JobMapView> {
                         backgroundColor: Colors.green,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
                   )
@@ -238,9 +333,10 @@ class _JobMapViewState extends State<JobMapView> {
                         const SizedBox(width: 12),
                         Text(
                           'Completed',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: Colors.grey,
-                          ),
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    color: Colors.grey,
+                                  ),
                         ),
                       ],
                     ),
@@ -256,15 +352,15 @@ class _JobMapViewState extends State<JobMapView> {
   void _completeJob(Job job) {
     final jobProvider = context.read<JobProvider>();
     jobProvider.completeJob(job.id);
-    
+
     setState(() {
       _currentLocation = job.coordinates;
       _selectedJob = null;
       _polylines.clear();
     });
-    
+
     _updateNextJob();
-    
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Job completed: ${job.location}'),
@@ -276,7 +372,7 @@ class _JobMapViewState extends State<JobMapView> {
 
   void _drawRoute(LatLng start, LatLng end) {
     final polylinePoints = [start, end];
-    
+
     setState(() {
       _polylines = {
         Polyline(
@@ -287,6 +383,36 @@ class _JobMapViewState extends State<JobMapView> {
         ),
       };
     });
+  }
+
+  Future<void> _refreshCurrentLocation() async {
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+      final newLatLng = LatLng(position.latitude, position.longitude);
+
+      setState(() {
+        _currentLocation = newLatLng;
+      });
+
+      _mapController?.animateCamera(CameraUpdate.newLatLng(newLatLng));
+
+      if (mounted) {
+        context.read<JobProvider>().updateCurrentPosition(position);
+      }
+
+      _updateNextJob();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Location refreshed!')),
+      );
+    } catch (e) {
+      debugPrint('Error refreshing location: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to refresh location: $e')),
+      );
+    }
   }
 
   @override
@@ -306,7 +432,7 @@ class _JobMapViewState extends State<JobMapView> {
                 _mapController = controller;
               },
               myLocationEnabled: true,
-              myLocationButtonEnabled: true,
+              myLocationButtonEnabled: false,
               mapType: MapType.normal,
             ),
             if (_nextJob != null)
@@ -333,29 +459,49 @@ class _JobMapViewState extends State<JobMapView> {
                             const SizedBox(width: 8),
                             Text(
                               'Next Optimal Job',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          _nextJob!.location,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
+                        Text(_nextJob!.location,
+                            style: Theme.of(context).textTheme.bodyLarge),
                         Text(
                           _nextJob!.priorityString,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: _getMarkerColor(_nextJob!),
-                            fontWeight: FontWeight.bold,
-                          ),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: _getMarkerColor(_nextJob!),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Received: ${DateFormat('yyyy-MM-dd hh:mm a').format(_nextJob!.receivedAt)}',
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Colors.grey[700],
+                                    fontStyle: FontStyle.italic,
+                                  ),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
+            Positioned(
+              bottom: 20,
+              right: 20,
+              child: FloatingActionButton(
+                backgroundColor: Colors.blueAccent,
+                onPressed: _refreshCurrentLocation,
+                child: const Icon(Icons.my_location, color: Colors.white),
+              ),
+            ),
           ],
         );
       },

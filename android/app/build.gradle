@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.telecom.route_optimizer"
-    compileSdk = 34
+    compileSdk = 36
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
@@ -19,8 +19,8 @@ android {
 
     defaultConfig {
         applicationId = "com.telecom.route_optimizer"
-        minSdk = 21
-        targetSdk = 34
+        minSdkVersion = flutter.minSdkVersion
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
     }

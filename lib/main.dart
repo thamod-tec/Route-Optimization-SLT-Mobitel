@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'models/user_model.dart';
 import 'providers/auth_provider.dart';
 import 'providers/job_provider.dart';
 import 'screens/login_screen.dart';

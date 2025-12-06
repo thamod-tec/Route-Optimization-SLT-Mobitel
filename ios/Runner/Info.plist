@@ -51,5 +51,7 @@
 	<string>This app needs your location to show nearby jobs and optimize your route.</string>
 	<key>io.flutter.embedded_views_preview</key>
 	<true/>
+	<key>com.google.ios.maps.API_KEY</key>
+	<string>AIzaSyBjH0uJtE0YELjDUXGyegNvwxwZXbkH1lQ</string>
 </dict>
 </plist>
